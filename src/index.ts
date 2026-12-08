@@ -10,6 +10,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import axios, { AxiosInstance } from 'axios';
 import { parseCustomHeaders } from "./headers.js";
+import { renderUnifiedDiff, type BitbucketDiff } from "./diff.js";
 import winston from 'winston';
 import path from 'path';
 import os from 'os';
@@ -74,8 +75,6 @@ interface MergeOptions {
 interface CommentOptions {
   text: string;
   parentId?: number;
-  state?: 'OPEN' | 'PENDING';
-  severity?: 'NORMAL' | 'BLOCKER';
 }
 
 interface InlineCommentOptions extends CommentOptions {
@@ -106,7 +105,6 @@ interface EditCommentOptions {
   commentId: number;
   text: string;
   version: number;
-  severity?: 'NORMAL' | 'BLOCKER';
 }
 
 interface DashboardPullRequestsOptions extends ListOptions {
@@ -120,11 +118,6 @@ interface DashboardPullRequestsOptions extends ListOptions {
 interface DeleteCommentOptions {
   commentId: number;
   version: number;
-}
-
-interface PublishReviewOptions {
-  commentText?: string;
-  participantStatus?: 'APPROVED' | 'NEEDS_WORK' | null;
 }
 
 interface ListOptions {
@@ -398,9 +391,7 @@ export class BitbucketServer {
               repository: { type: 'string', description: 'Repository slug containing the pull request.' },
               prId: { type: 'number', description: 'Pull request ID to comment on.' },
               text: { type: 'string', description: 'Comment text content. Supports Markdown formatting for code blocks, links, and emphasis.' },
-              parentId: { type: 'number', description: 'ID of parent comment to reply to. Omit for top-level comments.' },
-              state: { type: 'string', enum: ['OPEN', 'PENDING'], description: 'Comment state. Use PENDING to create a draft comment visible only to you until you publish the review. Defaults to OPEN.' },
-              severity: { type: 'string', enum: ['NORMAL', 'BLOCKER'], description: 'Comment severity. Use BLOCKER to create a task instead of a regular comment. Defaults to NORMAL.' }
+              parentId: { type: 'number', description: 'ID of parent comment to reply to. Omit for top-level comments.' }
             },
             required: ['repository', 'prId', 'text']
           }
@@ -418,9 +409,7 @@ export class BitbucketServer {
               parentId: { type: 'number', description: 'ID of parent comment to reply to. Omit for top-level comments.' },
               filePath: { type: 'string', description: 'Path to the file in the repository where the comment should be added (e.g., "src/main.py", "README.md").' },
               line: { type: 'number', description: 'Line number in the file to attach the comment to (1-based).' },
-              lineType: { type: 'string', enum: ['ADDED', 'REMOVED'], description: 'Type of change the comment is associated with: ADDED for additions, REMOVED for deletions.' },
-              state: { type: 'string', enum: ['OPEN', 'PENDING'], description: 'Comment state. Use PENDING to create a draft comment visible only to you until you publish the review. Defaults to OPEN.' },
-              severity: { type: 'string', enum: ['NORMAL', 'BLOCKER'], description: 'Comment severity. Use BLOCKER to create a task instead of a regular comment. Defaults to NORMAL.' }
+              lineType: { type: 'string', enum: ['ADDED', 'REMOVED'], description: 'Type of change the comment is associated with: ADDED for additions, REMOVED for deletions.' }
             },
             required: ['repository', 'prId', 'text', 'filePath', 'line', 'lineType']
           }
@@ -645,8 +634,7 @@ export class BitbucketServer {
               prId: { type: 'number', description: 'Pull request ID the comment belongs to.' },
               commentId: { type: 'number', description: 'ID of the comment to edit.' },
               text: { type: 'string', description: 'New text content for the comment. Supports Markdown.' },
-              version: { type: 'number', description: 'Current version of the comment (for optimistic locking). Obtain from get_comments or add_comment response.' },
-              severity: { type: 'string', enum: ['NORMAL', 'BLOCKER'], description: 'Comment severity. Use BLOCKER to convert to a task, NORMAL to convert back to a comment.' }
+              version: { type: 'number', description: 'Current version of the comment (for optimistic locking). Obtain from get_comments or add_comment response.' }
             },
             required: ['repository', 'prId', 'commentId', 'text', 'version']
           }
@@ -664,21 +652,6 @@ export class BitbucketServer {
               version: { type: 'number', description: 'Current version of the comment (for optimistic locking). Obtain from get_comments or add_comment response.' }
             },
             required: ['repository', 'prId', 'commentId', 'version']
-          }
-        },
-        {
-          name: 'publish_review',
-          description: 'Publish all pending (draft) review comments on a pull request at once. Optionally set your review status to APPROVED or NEEDS_WORK, and add an overview comment. This is the batch operation that transitions all PENDING comments to published.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              project: { type: 'string', description: 'Bitbucket project key. If omitted, uses BITBUCKET_DEFAULT_PROJECT environment variable.' },
-              repository: { type: 'string', description: 'Repository slug containing the pull request.' },
-              prId: { type: 'number', description: 'Pull request ID to publish the review on.' },
-              commentText: { type: 'string', description: 'Optional overview comment to include with the review.' },
-              participantStatus: { type: 'string', enum: ['APPROVED', 'NEEDS_WORK'], description: 'Optional review status. APPROVED marks the PR as ready to merge. NEEDS_WORK indicates changes are required. Omit for general feedback without changing status.' }
-            },
-            required: ['repository', 'prId']
           }
         },
         {
@@ -833,9 +806,7 @@ export class BitbucketServer {
             };
             return await this.addComment(commentPrParams, {
               text: args.text as string,
-              parentId: args.parentId as number,
-              state: args.state as 'OPEN' | 'PENDING' | undefined,
-              severity: args.severity as 'NORMAL' | 'BLOCKER' | undefined
+              parentId: args.parentId as number
             });
           }
 
@@ -850,9 +821,7 @@ export class BitbucketServer {
               parentId: args.parentId as number,
               filePath: args.filePath as string,
               line: args.line as number,
-              lineType: args.lineType as 'ADDED' | 'REMOVED',
-              state: args.state as 'OPEN' | 'PENDING' | undefined,
-              severity: args.severity as 'NORMAL' | 'BLOCKER' | undefined
+              lineType: args.lineType as 'ADDED' | 'REMOVED'
             });
           }
 
@@ -1008,8 +977,7 @@ export class BitbucketServer {
             return await this.editComment(editPrParams, {
               commentId: args.commentId as number,
               text: args.text as string,
-              version: args.version as number,
-              severity: args.severity as 'NORMAL' | 'BLOCKER' | undefined
+              version: args.version as number
             });
           }
 
@@ -1022,18 +990,6 @@ export class BitbucketServer {
             return await this.deleteComment(deletePrParams, {
               commentId: args.commentId as number,
               version: args.version as number
-            });
-          }
-
-          case 'publish_review': {
-            const reviewPrParams: PullRequestParams = {
-              project: getProject(args.project as string),
-              repository: args.repository as string,
-              prId: args.prId as number
-            };
-            return await this.publishReview(reviewPrParams, {
-              commentText: args.commentText as string | undefined,
-              participantStatus: args.participantStatus as 'APPROVED' | 'NEEDS_WORK' | undefined
             });
           }
 
@@ -1360,15 +1316,13 @@ export class BitbucketServer {
       );
     }
 
-    const { text, parentId, state, severity } = options;
+    const { text, parentId } = options;
 
     const response = await this.api.post(
       `${repoPath(project, repository)}/pull-requests/${encodeURIComponent(prId)}/comments`,
       {
         text,
-        parent: parentId ? { id: parentId } : undefined,
-        ...(state && { state }),
-        ...(severity && { severity })
+        parent: parentId ? { id: parentId } : undefined
       }
     );
 
@@ -1387,15 +1341,13 @@ export class BitbucketServer {
       );
     }
 
-    const { text, parentId, state, severity } = options;
+    const { text, parentId } = options;
 
     const response = await this.api.post(
       `${repoPath(project, repository)}/pull-requests/${encodeURIComponent(prId)}/comments`,
       {
         text,
         parent: parentId ? { id: parentId } : undefined,
-        ...(state && { state }),
-        ...(severity && { severity }),
         anchor: {
           path: options.filePath,
           lineType: options.lineType,
@@ -1425,8 +1377,7 @@ export class BitbucketServer {
       `${repoPath(project, repository)}/pull-requests/${encodeURIComponent(prId)}/comments/${encodeURIComponent(options.commentId)}`,
       {
         text: options.text,
-        version: options.version,
-        ...(options.severity && { severity: options.severity })
+        version: options.version
       }
     );
 
@@ -1452,29 +1403,6 @@ export class BitbucketServer {
 
     return {
       content: [{ type: 'text', text: JSON.stringify({ deleted: true, commentId: options.commentId }, null, 2) }]
-    };
-  }
-
-  private async publishReview(params: PullRequestParams, options: PublishReviewOptions) {
-    const { project, repository, prId } = params;
-
-    if (!project || !repository || !prId) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        'Project, repository, and prId are required'
-      );
-    }
-
-    const response = await this.api.put(
-      `${repoPath(project, repository)}/pull-requests/${encodeURIComponent(prId)}/review`,
-      {
-        commentText: options.commentText ?? null,
-        ...(options.participantStatus && { participantStatus: options.participantStatus })
-      }
-    );
-
-    return {
-      content: [{ type: 'text', text: JSON.stringify(response.data ?? { published: true }, null, 2) }]
     };
   }
 
@@ -1647,20 +1575,18 @@ export class BitbucketServer {
     
     const response = await this.api.get(
       `${repoPath(project, repository)}/pull-requests/${encodeURIComponent(prId)}/diff`,
-      {
-        params: { contextLines },
-        headers: { Accept: 'text/plain' }
-      }
+      { params: { contextLines } }
     );
+    const unifiedDiff = renderUnifiedDiff(response.data as BitbucketDiff);
 
     // Determine max lines per file: parameter > env var > no limit
-    const effectiveMaxLines = maxLinesPerFile !== undefined 
-      ? maxLinesPerFile 
+    const effectiveMaxLines = maxLinesPerFile !== undefined
+      ? maxLinesPerFile
       : this.config.maxLinesPerFile;
 
-    const diffContent = effectiveMaxLines 
-      ? this.truncateDiff(response.data, effectiveMaxLines)
-      : response.data;
+    const diffContent = effectiveMaxLines
+      ? this.truncateDiff(unifiedDiff, effectiveMaxLines)
+      : unifiedDiff;
 
     return {
       content: [{ type: 'text', text: diffContent }]
@@ -2109,6 +2035,20 @@ export class BitbucketServer {
     };
   }
 
+  private async getDefaultBranch(project: string, repository: string): Promise<{ id: string; displayId: string } | null> {
+    for (const endpoint of ['branches/default', 'default-branch']) {
+      try {
+        const response = await this.api.get(`${repoPath(project, repository)}/${endpoint}`);
+        if (response.data?.displayId) {
+          return { id: response.data.id, displayId: response.data.displayId };
+        }
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  }
+
   private async listBranches(options: BranchListOptions) {
     const { project, repository, filterText, limit = 25, start = 0 } = options;
 
@@ -2124,19 +2064,18 @@ export class BitbucketServer {
       params.filterText = filterText;
     }
 
-    // Fetch branches and default branch in parallel
-    const [branchesResponse, defaultBranchResponse] = await Promise.all([
+    const [branchesResponse, defaultBranch] = await Promise.all([
       this.api.get(`${repoPath(project, repository)}/branches`, { params }),
-      this.api.get(`${repoPath(project, repository)}/default-branch`).catch(() => null)
+      this.getDefaultBranch(project, repository)
     ]);
 
-    const defaultBranchId = defaultBranchResponse?.data?.id;
+    const defaultBranchId = defaultBranch?.id;
     const branches = branchesResponse.data.values || [];
 
     const summary = {
       project,
       repository,
-      defaultBranch: defaultBranchResponse?.data?.displayId || null,
+      defaultBranch: defaultBranch?.displayId || null,
       total: branchesResponse.data.size || branches.length,
       showing: branches.length,
       isLastPage: branchesResponse.data.isLastPage,
@@ -2218,21 +2157,18 @@ export class BitbucketServer {
       );
     }
 
-    // Pre-check: prevent deletion of default branch
-    try {
-      const defaultBranchResponse = await this.api.get(
-        `${repoPath(project, repository)}/default-branch`
+    const defaultBranch = await this.getDefaultBranch(project, repository);
+    if (!defaultBranch) {
+      throw new McpError(
+        ErrorCode.InternalError,
+        `Cannot determine the default branch of ${project}/${repository}; refusing to delete "${branch}".`
       );
-      if (defaultBranchResponse.data?.displayId === branch) {
-        throw new McpError(
-          ErrorCode.InvalidParams,
-          `Cannot delete the default branch "${branch}". Change the default branch first.`
-        );
-      }
-    } catch (error) {
-      // Re-throw McpError (our own validation)
-      if (error instanceof McpError) throw error;
-      // Ignore other errors (e.g., 404 on empty repos) and proceed
+    }
+    if (defaultBranch.displayId === branch) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        `Cannot delete the default branch "${branch}". Change the default branch first.`
+      );
     }
 
     // branch-utils API uses a different base path than /rest/api/1.0

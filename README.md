@@ -2,6 +2,10 @@
 
 MCP (Model Context Protocol) server for Bitbucket Server Pull Request management. This server provides tools and resources to interact with the Bitbucket Server API through the MCP protocol.
 
+This fork targets Bitbucket Server versions without the 7.x+ APIs: `get_diff` renders the JSON diff, the default
+branch is read from `/branches/default`, `update_pull_request` sends only the editable fields, and draft comments,
+tasks and `publish_review`, which those versions do not support, are removed.
+
 [![smithery badge](https://smithery.ai/badge/@garc33/bitbucket-server-mcp-server)](https://smithery.ai/server/@garc33/bitbucket-server-mcp-server)
 <a href="https://glama.ai/mcp/servers/jskr5c1zq3"><img width="380" height="200" src="https://glama.ai/mcp/servers/jskr5c1zq3/badge" alt="Bitbucket Server MCP server" /></a>
 
@@ -245,7 +249,6 @@ Parameters:
 - `prId` (required): Pull request ID
 - `text` (required): Comment content (supports Markdown)
 - `parentId`: Parent comment ID for threaded replies
-- `state`: Comment state: `OPEN` (default, published immediately) or `PENDING` (draft, visible only to you until review is published)
 
 ### `get_diff`
 
@@ -501,7 +504,7 @@ Parameters:
 
 ### `edit_comment`
 
-**Edit an existing comment**: Modify the text of a comment on a pull request. Works with both published and pending (draft) comments. Requires the comment version for optimistic locking.
+**Edit an existing comment**: Modify the text of a comment on a pull request. Requires the comment version for optimistic locking.
 
 **Use cases:**
 
@@ -525,7 +528,6 @@ Parameters:
 **Use cases:**
 
 - Remove incorrectly posted comments
-- Clean up draft comments that are no longer needed
 
 Parameters:
 
@@ -534,24 +536,6 @@ Parameters:
 - `prId` (required): Pull request ID the comment belongs to
 - `commentId` (required): ID of the comment to delete
 - `version` (required): Current version of the comment for optimistic locking
-
-### `publish_review`
-
-**Publish a batch review**: Publish all pending (draft) comments at once, optionally setting your review status and adding an overview comment. This is the equivalent of clicking "Finish review" in the Bitbucket UI.
-
-**Use cases:**
-
-- Publish all draft review comments in a single action
-- Approve a PR along with review comments
-- Request changes with a "needs work" status and feedback
-
-Parameters:
-
-- `project`: Bitbucket project key (optional, uses BITBUCKET_DEFAULT_PROJECT if not provided)
-- `repository` (required): Repository slug
-- `prId` (required): Pull request ID
-- `commentText`: Optional overview comment for the review
-- `participantStatus`: Optional review status: `APPROVED` (ready to merge) or `NEEDS_WORK` (changes required). Omit for general feedback.
 
 ### `get_code_insights`
 
@@ -801,7 +785,6 @@ The server supports a read-only mode for deployments where you want to prevent a
 - `add_comment_inline` - Adding inline comments to pull requests
 - `edit_comment` - Editing existing comments
 - `delete_comment` - Deleting comments
-- `publish_review` - Publishing batch reviews
 - `delete_branch` - Deleting branches
 - `approve_pull_request` - Approving pull requests
 - `unapprove_pull_request` - Removing PR approvals

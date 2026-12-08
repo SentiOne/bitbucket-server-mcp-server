@@ -97,7 +97,6 @@ describe("BitbucketServer Integration Tests", () => {
         "unapprove_pull_request",
         "edit_comment",
         "delete_comment",
-        "publish_review",
         "get_code_insights",
         "get_build_status",
         "get_dashboard_pull_requests",
@@ -470,72 +469,68 @@ describe("BitbucketServer Integration Tests", () => {
     });
   });
 
-  describe("add_comment with state", () => {
-    test("should create a pending draft comment", async () => {
-      mockAxios.post.mockResolvedValueOnce({
-        data: { id: 100, text: "Draft", state: "PENDING" },
-      });
+  describe("comment fields without draft and task support", () => {
+    test("add_comment does not send state or severity", async () => {
+      mockAxios.post.mockResolvedValueOnce({ data: { id: 100, text: "Note" } });
 
-      const result = await client.callTool({
+      await client.callTool({
         name: "add_comment",
         arguments: {
           project: "TEST",
           repository: "my-repo",
           prId: 1,
-          text: "Draft",
+          text: "Note",
           state: "PENDING",
+          severity: "BLOCKER",
         },
       });
 
-      const content = result.content as Array<{ type: string; text: string }>;
-      const parsed = JSON.parse(content[0].text);
-      expect(parsed.state).toBe("PENDING");
-
       expect(mockAxios.post).toHaveBeenCalledWith(
         "/projects/TEST/repos/my-repo/pull-requests/1/comments",
-        { text: "Draft", state: "PENDING" },
+        { text: "Note" },
       );
     });
-  });
 
-  describe("add_comment_inline with state", () => {
-    test("should create a pending inline comment", async () => {
-      mockAxios.post.mockResolvedValueOnce({
-        data: { id: 101, text: "Inline draft", state: "PENDING" },
-      });
+    test("add_comment_inline sends the anchor without state or severity", async () => {
+      mockAxios.post.mockResolvedValueOnce({ data: { id: 101, text: "Inline" } });
 
-      const result = await client.callTool({
+      await client.callTool({
         name: "add_comment_inline",
         arguments: {
           project: "TEST",
           repository: "my-repo",
           prId: 1,
-          text: "Inline draft",
+          text: "Inline",
           filePath: "src/main.ts",
           line: 42,
           lineType: "ADDED",
           state: "PENDING",
+          severity: "BLOCKER",
         },
       });
 
-      const content = result.content as Array<{ type: string; text: string }>;
-      const parsed = JSON.parse(content[0].text);
-      expect(parsed.state).toBe("PENDING");
-
       expect(mockAxios.post).toHaveBeenCalledWith(
         "/projects/TEST/repos/my-repo/pull-requests/1/comments",
-        expect.objectContaining({
-          text: "Inline draft",
-          state: "PENDING",
-          anchor: expect.objectContaining({
+        {
+          text: "Inline",
+          anchor: {
             path: "src/main.ts",
             line: 42,
             lineType: "ADDED",
             diffType: "EFFECTIVE",
             fileType: "TO",
-          }),
-        }),
+          },
+        },
       );
+    });
+
+    test("add_comment and add_comment_inline schemas offer neither state nor severity", async () => {
+      const { tools } = await client.listTools();
+      for (const name of ["add_comment", "add_comment_inline", "edit_comment"]) {
+        const properties = tools.find((tool) => tool.name === name)?.inputSchema.properties ?? {};
+        expect(Object.keys(properties)).not.toContain("state");
+        expect(Object.keys(properties)).not.toContain("severity");
+      }
     });
   });
 
@@ -596,46 +591,174 @@ describe("BitbucketServer Integration Tests", () => {
     });
   });
 
-  describe("publish_review tool", () => {
-    test("should publish review with approval", async () => {
-      mockAxios.put.mockResolvedValueOnce({ data: {} });
+  describe("get_diff tool", () => {
+    const jsonDiff = {
+      diffs: [
+        {
+          source: { toString: "docs/setup.md" },
+          destination: { toString: "docs/setup.md" },
+          hunks: [
+            {
+              sourceLine: 20,
+              sourceSpan: 3,
+              destinationLine: 20,
+              destinationSpan: 3,
+              segments: [
+                { type: "CONTEXT", lines: [{ line: "## Setup" }] },
+                { type: "REMOVED", lines: [{ line: "old line" }] },
+                { type: "ADDED", lines: [{ line: "new line" }] },
+                { type: "CONTEXT", lines: [{ line: "" }] },
+              ],
+            },
+          ],
+        },
+        {
+          source: null,
+          destination: { toString: "src/added.ts" },
+          hunks: [
+            {
+              sourceLine: 0,
+              sourceSpan: 0,
+              destinationLine: 1,
+              destinationSpan: 2,
+              segments: [{ type: "ADDED", lines: [{ line: "one" }, { line: "two" }] }],
+            },
+          ],
+        },
+        {
+          source: { toString: "src/removed.ts" },
+          destination: null,
+          hunks: [
+            {
+              sourceLine: 1,
+              sourceSpan: 1,
+              destinationLine: 0,
+              destinationSpan: 0,
+              segments: [{ type: "REMOVED", lines: [{ line: "gone" }] }],
+            },
+          ],
+        },
+        {
+          source: { toString: "img/logo.png" },
+          destination: { toString: "img/logo.png" },
+          binary: true,
+        },
+      ],
+    };
+
+    test("renders the JSON diff as a unified diff", async () => {
+      mockAxios.get.mockResolvedValueOnce({ data: jsonDiff });
 
       const result = await client.callTool({
-        name: "publish_review",
-        arguments: {
-          project: "TEST",
-          repository: "my-repo",
-          prId: 1,
-          commentText: "LGTM",
-          participantStatus: "APPROVED",
-        },
+        name: "get_diff",
+        arguments: { project: "TEST", repository: "my-repo", prId: 1, contextLines: 3, maxLinesPerFile: 0 },
       });
 
       const content = result.content as Array<{ type: string; text: string }>;
-      expect(content[0].type).toBe("text");
-
-      expect(mockAxios.put).toHaveBeenCalledWith(
-        "/projects/TEST/repos/my-repo/pull-requests/1/review",
-        { commentText: "LGTM", participantStatus: "APPROVED" },
+      expect(content[0].text).toBe(
+        [
+          "diff --git a/docs/setup.md b/docs/setup.md",
+          "--- a/docs/setup.md",
+          "+++ b/docs/setup.md",
+          "@@ -20,3 +20,3 @@",
+          " ## Setup",
+          "-old line",
+          "+new line",
+          " ",
+          "diff --git a/src/added.ts b/src/added.ts",
+          "--- /dev/null",
+          "+++ b/src/added.ts",
+          "@@ -0,0 +1,2 @@",
+          "+one",
+          "+two",
+          "diff --git a/src/removed.ts b/src/removed.ts",
+          "--- a/src/removed.ts",
+          "+++ /dev/null",
+          "@@ -1,1 +0,0 @@",
+          "-gone",
+          "diff --git a/img/logo.png b/img/logo.png",
+          "--- a/img/logo.png",
+          "+++ b/img/logo.png",
+          "Binary files differ",
+        ].join("\n"),
+      );
+      expect(mockAxios.get).toHaveBeenCalledWith(
+        "/projects/TEST/repos/my-repo/pull-requests/1/diff",
+        { params: { contextLines: 3 } },
       );
     });
 
-    test("should publish review without status", async () => {
-      mockAxios.put.mockResolvedValueOnce({ data: {} });
+    test("truncates long files in the rendered diff", async () => {
+      mockAxios.get.mockResolvedValueOnce({ data: jsonDiff });
 
-      await client.callTool({
-        name: "publish_review",
-        arguments: {
-          project: "TEST",
-          repository: "my-repo",
-          prId: 1,
-        },
+      const result = await client.callTool({
+        name: "get_diff",
+        arguments: { project: "TEST", repository: "my-repo", prId: 1, maxLinesPerFile: 3 },
       });
 
-      expect(mockAxios.put).toHaveBeenCalledWith(
-        "/projects/TEST/repos/my-repo/pull-requests/1/review",
-        { commentText: null },
-      );
+      const content = result.content as Array<{ type: string; text: string }>;
+      expect(content[0].text).toContain("diff --git a/docs/setup.md b/docs/setup.md");
+      expect(content[0].text).not.toContain("+new line");
+      expect(content[0].text).toContain("diff --git a/src/added.ts b/src/added.ts");
+    });
+  });
+
+  describe("default branch through /branches/default", () => {
+    test("list_branches reads the default branch from /branches/default", async () => {
+      mockAxios.get.mockImplementation((url: string) => {
+        if (url.endsWith("/branches/default")) {
+          return Promise.resolve({ data: { id: "refs/heads/master", displayId: "master" } });
+        }
+        if (url.endsWith("/branches")) {
+          return Promise.resolve({
+            data: {
+              values: [
+                { id: "refs/heads/master", displayId: "master", latestCommit: "a1" },
+                { id: "refs/heads/feature", displayId: "feature", latestCommit: "b2" },
+              ],
+              isLastPage: true,
+            },
+          });
+        }
+        return Promise.reject(new Error(`unexpected ${url}`));
+      });
+
+      const result = await client.callTool({
+        name: "list_branches",
+        arguments: { project: "TEST", repository: "my-repo" },
+      });
+
+      const content = result.content as Array<{ type: string; text: string }>;
+      const parsed = JSON.parse(content[0].text);
+      expect(parsed.defaultBranch).toBe("master");
+      expect(parsed.branches[0].isDefault).toBe(true);
+      expect(parsed.branches[1].isDefault).toBe(false);
+      mockAxios.get.mockReset();
+    });
+
+    test("delete_branch refuses the default branch found through /branches/default", async () => {
+      mockAxios.get.mockResolvedValueOnce({ data: { id: "refs/heads/master", displayId: "master" } });
+
+      await expect(
+        client.callTool({
+          name: "delete_branch",
+          arguments: { project: "TEST", repository: "my-repo", branch: "master" },
+        }),
+      ).rejects.toThrow('Cannot delete the default branch "master"');
+      expect(mockAxios.get).toHaveBeenCalledWith("/projects/TEST/repos/my-repo/branches/default");
+    });
+
+    test("delete_branch refuses when the default branch cannot be determined", async () => {
+      mockAxios.get
+        .mockRejectedValueOnce(new Error("404"))
+        .mockRejectedValueOnce(new Error("404"));
+
+      await expect(
+        client.callTool({
+          name: "delete_branch",
+          arguments: { project: "TEST", repository: "my-repo", branch: "feature" },
+        }),
+      ).rejects.toThrow("Cannot determine the default branch");
     });
   });
 
@@ -694,64 +817,6 @@ describe("BitbucketServer Integration Tests", () => {
       const parsed = JSON.parse(content[0].text);
       expect(parsed.reports).toHaveLength(1);
       expect(parsed.annotations["scanner"]).toEqual([]);
-    });
-  });
-
-  describe("add_comment with severity", () => {
-    test("should create a task (BLOCKER comment)", async () => {
-      mockAxios.post.mockResolvedValueOnce({
-        data: { id: 102, text: "Fix this", severity: "BLOCKER" },
-      });
-
-      const result = await client.callTool({
-        name: "add_comment",
-        arguments: {
-          project: "TEST",
-          repository: "my-repo",
-          prId: 1,
-          text: "Fix this",
-          severity: "BLOCKER",
-        },
-      });
-
-      const content = result.content as Array<{ type: string; text: string }>;
-      const parsed = JSON.parse(content[0].text);
-      expect(parsed.severity).toBe("BLOCKER");
-
-      expect(mockAxios.post).toHaveBeenCalledWith(
-        "/projects/TEST/repos/my-repo/pull-requests/1/comments",
-        { text: "Fix this", severity: "BLOCKER" },
-      );
-    });
-  });
-
-  describe("edit_comment with severity", () => {
-    test("should convert a comment to task", async () => {
-      mockAxios.put.mockResolvedValueOnce({
-        data: { id: 789, text: "Now a task", version: 1, severity: "BLOCKER" },
-      });
-
-      const result = await client.callTool({
-        name: "edit_comment",
-        arguments: {
-          project: "TEST",
-          repository: "my-repo",
-          prId: 1,
-          commentId: 789,
-          text: "Now a task",
-          version: 0,
-          severity: "BLOCKER",
-        },
-      });
-
-      const content = result.content as Array<{ type: string; text: string }>;
-      const parsed = JSON.parse(content[0].text);
-      expect(parsed.severity).toBe("BLOCKER");
-
-      expect(mockAxios.put).toHaveBeenCalledWith(
-        "/projects/TEST/repos/my-repo/pull-requests/1/comments/789",
-        { text: "Now a task", version: 0, severity: "BLOCKER" },
-      );
     });
   });
 
