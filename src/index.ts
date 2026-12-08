@@ -1251,13 +1251,13 @@ export class BitbucketServer {
       `${repoPath(project, repository)}/pull-requests/${encodeURIComponent(prId)}`
     );
 
+    const reviewerNames: string[] = input.reviewers
+      ?? (current.data.reviewers ?? []).map((reviewer: { user: { name: string } }) => reviewer.user.name);
     const updated = {
-      ...current.data,
+      version: current.data.version,
       title: input.title ?? current.data.title,
       description: input.description ?? current.data.description,
-      reviewers: input.reviewers
-        ? input.reviewers.map(username => ({ user: { name: username } }))
-        : current.data.reviewers
+      reviewers: reviewerNames.map(username => ({ user: { name: username } }))
     };
 
     const response = await this.api.put(

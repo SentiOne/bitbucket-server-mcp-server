@@ -1001,7 +1001,11 @@ describe("BitbucketServer Integration Tests", () => {
           version: 3,
           title: "Old title",
           description: "Desc",
-          reviewers: [{ user: { name: "reviewer1" } }],
+          state: "OPEN",
+          author: { user: { name: "author" }, role: "AUTHOR", approved: false },
+          reviewers: [{ user: { name: "reviewer1", id: 7 }, role: "REVIEWER", approved: true, status: "APPROVED" }],
+          participants: [],
+          links: { self: [{ href: "https://bitbucket.example.com/pr/42" }] },
         },
       });
       mockAxios.put.mockResolvedValueOnce({
@@ -1024,11 +1028,12 @@ describe("BitbucketServer Integration Tests", () => {
 
       expect(mockAxios.put).toHaveBeenCalledWith(
         "/projects/TEST/repos/my-repo/pull-requests/42",
-        expect.objectContaining({
+        {
+          version: 3,
           title: "New title",
           description: "Desc",
           reviewers: [{ user: { name: "reviewer1" } }],
-        }),
+        },
       );
     });
 
